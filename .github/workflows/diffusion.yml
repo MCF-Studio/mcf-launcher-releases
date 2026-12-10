@@ -1,0 +1,62 @@
+name: Diffusion du launcher
+
+# « Tirer », pas « pousser » (consigne C-2026-12-10-L16) : ce dépôt public lit le flux de mise à jour publié sur le
+# VPS, vérifie l'installeur cité avec la clé publique de l'updater, puis crée la release v<version> si elle manque.
+# Le dépôt privé du launcher n'a aucun jeton ni aucun droit ici ; ce workflow n'a que son propre GITHUB_TOKEN,
+# limité à contents: write sur ce dépôt. Aucun secret.
+#
+# Déclencheurs : toutes les heures, et à la main (Actions → Diffusion du launcher → Run workflow ; « à blanc » =
+# vérifier seulement, sans release). Jamais sur une pull request (un workflow de PR pourrait écrire ici).
+# Note : GitHub coupe les workflows planifiés d'un dépôt public sans activité depuis 60 jours (une release ne compte
+# pas toujours) ; le relancer à la main le rallume.
+on:
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+    inputs:
+      a_blanc:
+        description: À blanc (vérifier le flux et l'installeur, sans créer de release)
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: diffusion
+  cancel-in-progress: false
+
+jobs:
+  diffusion:
+    name: Flux du VPS → release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      # Flux lu par l'updater du launcher (tauri.conf.json : plugins.updater.endpoints).
+      FLUX: https://rp.mcfstudio.fr/maj/launcher/latest.json
+      # Clé publique de l'updater, minisign id 4F157A612B6882EC (tauri.conf.json : plugins.updater.pubkey ; même clé
+      # que /etc/mcf-rtl/cles-launcher.pub du VPS). Changer de clé = modifier cette ligne par une PR relue.
+      CLE_UPDATER: RWTsgmgrYXoVT/PiGO13l4lqmC4zzYXcJN/7PzfMHp1C/DgOZykTIeFK
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - name: Lecture et vérification du flux
+        id: flux
+        run: |
+          sortie="$RUNNER_TEMP/sortie"
+          set +e
+          python3 -I outils/diffuser.py --flux "$FLUX" --cle "$CLE_UPDATER" --sortie "$sortie"
+          code=$?
+          set -e
+          case $code in
+            0) echo "version=$(tr -d '\r\n' <"$sortie/version.txt")" >>"$GITHUB_OUTPUT" ;;
+            3) echo "::notice::Flux absent (404) : aucun launcher publié, rien à faire." ;;
+            *) echo "::error::Flux ou installeur refusé : aucune release (voir le message ci-dessus)."; exit 1 ;;
+          esac
+      - name: Release v${{ steps.flux.outputs.version }} (créée si absente)
+        if: steps.flux.outputs.version != '' && !inputs.a_blanc
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash outils/release.sh "$RUNNER_TEMP/sortie"
