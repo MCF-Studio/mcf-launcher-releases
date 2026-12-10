@@ -1,0 +1,22 @@
+name: Essais
+
+# Essais de outils/ (faux flux local, fausse clé ; aucun réseau, aucun droit d'écriture). Sur une pull request,
+# GitHub ne donne ni secret ni droit d'écriture à un dépôt fourché ; ce workflow n'en demande aucun.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  essais:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - run: openssl version && python3 --version
+      - run: python3 -I outils/test_diffuser.py
+      - run: bash -n outils/release.sh
